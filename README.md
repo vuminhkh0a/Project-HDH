@@ -16,15 +16,11 @@ A local Windows recorder/replayer using the
 
 ## Installation
 
-Install Python 3.11 or newer, then run this command in the project folder.
-
 ```bat
 python -m pip install -r requirements.txt
 ```
 
 ## Run
-
-Start the local Streamlit app with this command.
 
 ```bat
 run.bat
@@ -38,8 +34,8 @@ The app opens at <http://localhost:8501>.
 Project OS/
 ├─ record.py       # hooks, recorder, records storage
 ├─ replay.py       # replay thread and engine control
-├─ app.py          # Streamlit interface (Record and Replay tabs)
-├─ records/        # recording files; created automatically
+├─ app.py          # Streamlit interface
+├─ records/        # recording files, created automatically
 ├─ requirements.txt
 ├─ run.bat
 └─ README.md
