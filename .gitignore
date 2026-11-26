@@ -1,6 +1,3 @@
 __pycache__/
-*.py[cod]
-records/*.json
-!records/.gitkeep
-records/*.log
-"Operating System Concepts 10th (2018, Abraham Silberschatz).pdf"
+records/
+book.pdf
