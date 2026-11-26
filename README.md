@@ -1,20 +1,18 @@
 # Project OS - Mouse & keyboard recorder
 
-A local Windows mouse and keyboard recorder/replayer built with the
+A local Windows recorder/replayer using the
 [Win32 Hooks API](https://learn.microsoft.com/en-us/windows/win32/winmsg/hooks)
 (`WH_KEYBOARD_LL`, `WH_MOUSE_LL`) and `SendInput`.
 
 ## Features
 
-- Global keyboard, mouse movement, click and wheel recording with per-event delays.
-- Replay with pause/resume, 0.5×/1×/2× speed, 1–100 loops and an optional fixed delay
-  between actions.
-- Scrollable action log during replay; the full executed log remains after the replay
-  ends and is cleared only by the next replay.
-- Fixed global hotkeys: **F8** record toggle, **F9** replay, **F7** pause/resume,
-  **F10** emergency stop.
-- Recordings are stored in `records/` as `file_1.json`, `file_2.json`, ...
-- No network access, no persistence outside the project folder, visible operation only.
+- Record keyboard, mouse movement, clicks and wheel with per-event delays.
+- Mouse sampling interval is configurable in milliseconds.
+- Replay with pause/resume, 0.5×/1×/2× speed, 1–100 loops and optional fixed delay.
+- Scrollable action log; it stays after replay and clears only on the next replay.
+- Fixed hotkeys: **F8** record, **F9** replay, **F7** pause/resume, **F10** stop.
+- Recordings are saved automatically as `records/file_1.json`, `file_2.json`, ...
+- Local only; no network access.
 
 ## Installation
 
@@ -38,10 +36,10 @@ The app opens at <http://localhost:8501>.
 
 ```text
 Project OS/
-├─ record.py       # Win32 hooks, recorder and records storage
+├─ record.py       # hooks, recorder, records storage
 ├─ replay.py       # replay thread and engine control
 ├─ app.py          # Streamlit interface (Record and Replay tabs)
-├─ records/        # one folder for all recording JSON files
+├─ records/        # recording files; created automatically
 ├─ requirements.txt
 ├─ run.bat
 └─ README.md
@@ -49,12 +47,12 @@ Project OS/
 
 ## Operating-system concepts
 
-- **Hooks as event handlers:** low-level Win32 hooks capture input without polling.
-- **Threads:** a hook thread, a control worker, the replay thread and the Streamlit thread.
-- **Synchronization:** a recorder lock and a replay lock/event protect shared state.
-- **Scheduling:** replay uses a monotonic clock; pause, speed, loops and delay adjust
-  the timeline without accumulated drift.
-- **Resource limits:** 30 minutes / 200,000 events per recording and release-all on exit.
+- **Hooks as event handlers:** no polling; input is captured from Win32 callbacks.
+- **Threads:** hook thread, control worker, replay thread and Streamlit thread.
+- **Synchronization:** recorder lock and replay lock/event protect shared state.
+- **Scheduling:** monotonic timing with pause, speed, loops and delay.
+- **Resource limits:** 30 minutes / 200,000 events per recording.
+- **Release on exit:** held keys and mouse buttons are released on stop.
 
 ---
 
