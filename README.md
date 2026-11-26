@@ -1,4 +1,4 @@
-# Project OS
+# Project OS - Mouse & keyboard recorder
 
 A local Windows mouse and keyboard recorder/replayer built with the
 [Win32 Hooks API](https://learn.microsoft.com/en-us/windows/win32/winmsg/hooks)
