@@ -2,7 +2,7 @@
 
 A local Windows recorder/replayer using the
 [Win32 Hooks API](https://learn.microsoft.com/en-us/windows/win32/winmsg/hooks)
-(`WH_KEYBOARD_LL`, `WH_MOUSE_LL`) and `SendInput`.
+(`WH_KEYBOARD_LL`, `WH_MOUSE_LL`, `SendInput`).
 
 ## Features
 
