@@ -614,6 +614,7 @@ class ScenarioStore:
         return f"file_{highest + 1}"
 
     def save(self, scenario: dict, name: str | None = None) -> Path:
+        self.dir.mkdir(parents=True, exist_ok=True)
         chosen = safe_name(name or scenario.get("name") or self.new_name())
         data = validate_scenario({**scenario, "name": chosen}, fallback_name=chosen)
         path = self._path(chosen)
