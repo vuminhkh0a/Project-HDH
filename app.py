@@ -125,7 +125,7 @@ def live_status():
     else:
         label = s["state"].title()
     st.markdown("**" + label + "** · " + str(s["events"]) + " events · " + human_ms(s["duration_ms"]))
-    if s["state"] != "playing":
+    if s["state"] != "playing" and s["message"]:
         st.caption(s["message"])
     if s["last_error"]:
         st.error(s["last_error"])
@@ -187,9 +187,14 @@ else:
     labels = ["File " + str(number) + " (" + str(row["events"]) + " events)"
               for number, row in enumerate(rows, 1)]
     by_label = dict(zip(labels, (row["name"] for row in rows)))
+    newest = labels[-1]
+    previous_newest = st.session_state.get("_replay_newest_label")
     saved_pick = st.session_state.get("_replay_pick_saved")
     if saved_pick not in labels:
-        saved_pick = labels[0]
+        saved_pick = newest
+    if previous_newest in labels and saved_pick == previous_newest:
+        saved_pick = newest
+    st.session_state["_replay_newest_label"] = newest
     st.session_state["replay_pick"] = saved_pick
     picked = tab_replay.selectbox("Scenario", labels, key="replay_pick",
                                   on_change=remember_replay_pick,
@@ -224,34 +229,13 @@ action_delay = controls[2].number_input("Delay between 2 actions",
                                         on_change=remember_replay_delay,
                                         help="Seconds between actions; 0 keeps recorded timing.")
 
-actions = tab_replay.columns(2)
-if actions[0].button("Play (" + KEY_LABELS["play"] + ")", type="primary",
+if tab_replay.button("Play (" + KEY_LABELS["play"] + ")", type="primary",
                      key="play_scenario", width="stretch",
                      disabled=scenario is None or status["state"] != "idle"):
     ok, message = engine.play(scenario, start_delay=0, loops=loops,
                               speed=speed, action_delay=action_delay)
     flash("success" if ok else "error", message)
     st.rerun()
-if status["paused"]:
-    pause_label = "Resume"
-else:
-    pause_label = "Pause"
-if actions[1].button(pause_label + " (" + KEY_LABELS["pause"] + ")",
-                     key="pause_resume", width="stretch",
-                     disabled=status["state"] != "playing"):
-    ok, message = engine.toggle_pause()
-    flash("success" if ok else "error", message)
-    st.rerun()
-
-if scenario:
-    recorded = scenario.get("screen", {})
-    current = status["screen"]
-    detail = (str(len(scenario["events"])) + " events · " +
-              human_ms(scenario.get("duration_ms", 0)) + " · " +
-              str(recorded.get("width", "?")) + "×" + str(recorded.get("height", "?")))
-    if recorded.get("width") != current["width"] or recorded.get("height") != current["height"]:
-        detail = detail + " → scaled to " + str(current["width"]) + "×" + str(current["height"])
-    tab_replay.caption(detail)
 
 feed = engine.replay_feed()
 if feed:

@@ -233,7 +233,7 @@ class Engine:
         self.store = ScenarioStore(root or PROJECT_ROOT)
         self.recorder = Recorder()
         self.state = "idle"
-        self.message = "Ready."
+        self.message = ""
         self.last_error = ""
         self.last_scenario = None
         self.revision = 0
