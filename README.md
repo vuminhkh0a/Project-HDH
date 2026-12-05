@@ -14,7 +14,11 @@ A local Windows recorder/replayer using the
 
 ## Installation
 
+Clone the repository, enter its folder, then install dependencies.
+
 ```bat
+git clone https://github.com/vuminhkh0a/Project-HDH.git
+cd Project-HDH
 python -m pip install -r requirements.txt
 ```
 
@@ -38,16 +42,4 @@ Project OS/
 ├─ run.bat
 └─ README.md
 ```
-
-## Operating-system concepts
-
-- **Hooks as event handlers:** no polling; input is captured from Win32 callbacks.
-- **Threads:** hook thread, control worker, replay thread and Streamlit thread.
-- **Synchronization:** recorder lock and replay lock/event protect shared state.
-- **Scheduling:** monotonic timing with pause, speed, loops and delay.
-- **Resource limits:** 30 minutes / 200,000 events per recording.
-- **Release on exit:** held keys and mouse buttons are released on stop.
-
 ---
-
-**Group 12**
