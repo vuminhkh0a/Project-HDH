@@ -28,7 +28,7 @@ python -m pip install -r requirements.txt
 run.bat
 ```
 
-The app opens at <http://localhost:8501>.
+Follow the link provided by Streamlit in your Terminal.
 
 ## Project structure
 
