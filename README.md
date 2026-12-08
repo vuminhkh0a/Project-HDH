@@ -28,6 +28,12 @@ python -m pip install -r requirements.txt
 run.bat
 ```
 
+or
+
+```bat
+.\run.bat
+```
+
 Follow the link provided by Streamlit in your Terminal.
 
 ## Project structure
