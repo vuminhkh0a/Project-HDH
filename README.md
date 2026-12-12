@@ -28,21 +28,15 @@ python -m pip install -r requirements.txt
 run.bat
 ```
 
-or
-
-```bat
-.\run.bat
-```
-
-Follow the link provided by Streamlit in your Terminal.
+If `.venv\Scripts\python.exe` exists, the script uses it; otherwise it uses
+`python` from PATH. Follow the link Streamlit prints in the terminal.
 
 ## Project structure
 
 ```text
 Project OS/
 ├─ record.py       # hooks, recorder, records storage
-├─ player.py       # replay thread and SendInput timing
-├─ replay.py       # replay engine and control
+├─ replay.py       # replay engine, player thread and control
 ├─ app.py          # Streamlit interface
 ├─ records/        # recording files, created automatically
 ├─ requirements.txt

@@ -1,10 +1,7 @@
 """Replay engine: Win32 input player, control queue and engine state.
 
-Core OS concepts used in this file:
-  - Threads (ch3-4): hooks, Player, control worker and Streamlit run concurrently.
-  - Synchronization (ch6): `_lock` protects state transitions and input state.
-  - Producer-consumer (ch7): handlers put commands into `controls`; worker consumes.
-  - I/O systems (ch12): Win32 `SendInput` injects recorded keyboard/mouse events.
+OS concepts: threads (ch3-4), locks (ch6), producer-consumer queue (ch7),
+and Win32 SendInput I/O (ch12/ch21).
 """
 
 import atexit
@@ -23,7 +20,6 @@ MOVE_FLAGS = w.MOUSEEVENTF_MOVE | w.MOUSEEVENTF_ABSOLUTE | w.MOUSEEVENTF_VIRTUAL
 
 
 def human_ms(ms):
-    """Format milliseconds as a short human-readable string."""
     seconds = max(0.0, float(ms)) / 1000.0
     if seconds < 60:
         return str(round(seconds, 2)) + " s"
@@ -31,14 +27,12 @@ def human_ms(ms):
 
 
 def send(items):
-    """Inject a batch of input events; fail loudly if Windows blocks them."""
     sent = w.send_inputs(items)
     if sent != len(items):
         raise OSError("SendInput inserted " + str(sent) + "/" + str(len(items)) + " events")
 
 
 def key_input(vk, scan, extended, action):
-    """Build one KEYBDINPUT for a key down/up action."""
     flags = w.KEYEVENTF_KEYUP if action == "up" else 0
     if scan:
         flags |= w.KEYEVENTF_SCANCODE
@@ -48,18 +42,13 @@ def key_input(vk, scan, extended, action):
 
 
 def button_input(button, action, dx=0, dy=0, extra=0):
-    """Build one MOUSEINPUT for a mouse button down/up action."""
     flags = (w.BUTTON_DOWN if action == "down" else w.BUTTON_UP)[button]
     return w.mouse_input(dx, dy, XBUTTON_DATA.get(button, 0), extra | flags)
 
 
-# ---------------------------------------------------------------------------
-# Player: replay one recorded scenario on its own thread.
-# ---------------------------------------------------------------------------
+# --- Player: replay thread -------------------------------------------------
 
 class Player(threading.Thread):
-    """Inject recorded events back into Windows, honoring recorded delays."""
-
     def __init__(self, scenario, start_delay, on_done, loops=1, speed=1.0,
                  action_delay=0.0):
         threading.Thread.__init__(self, name="replay", daemon=True)
@@ -69,18 +58,13 @@ class Player(threading.Thread):
         self.speed = min(10.0, max(0.1, float(speed)))
         self.action_delay = min(60.0, max(0.0, float(action_delay)))
         self.on_done = on_done
-        self.total = len(scenario.get("events", [])) * self.loops
-        self.index = 0
-        self.completed = False
-        self.error = ""
-        # Do not name these _stop/_pause: Thread already uses those names.
+        self.index, self.total = 0, len(scenario.get("events", [])) * self.loops
+        self.completed, self.error = False, ""
+        # Never name these _stop/_pause: Thread already uses those names.
         self._stop_event = threading.Event()
         self._pause_event = threading.Event()
         self._lock = threading.RLock()
-        self._pressed_keys = set()
-        self._pressed_buttons = set()
-        self._paused_keys = set()
-        self._paused_buttons = set()
+        self._pressed_keys, self._pressed_buttons = set(), set()
         self.target_geom = screen_geometry()
         self.source_geom = scenario.get("screen") or self.target_geom
 
@@ -91,36 +75,19 @@ class Player(threading.Thread):
         with self._lock:
             self._stop_event.set()
             self._pause_event.clear()
-            self._paused_keys.clear()
-            self._paused_buttons.clear()
             self.release_all()
 
     def pause(self):
         with self._lock:
-            if self._stop_event.is_set() or self._pause_event.is_set():
-                return
-            self._pause_event.set()
-            self._paused_keys = set(self._pressed_keys)
-            self._paused_buttons = set(self._pressed_buttons)
-            self.release_all()
+            if not self._stop_event.is_set():
+                self._pause_event.set()
 
     def resume(self):
         with self._lock:
-            if not self._pause_event.is_set() or self._stop_event.is_set():
-                return
-            items = [key_input(vk, scan, ext, "down")
-                     for vk, scan, ext in self._paused_keys]
-            items += [button_input(button, "down") for button in self._paused_buttons]
-            if items:
-                send(items)
-            self._pressed_keys.update(self._paused_keys)
-            self._pressed_buttons.update(self._paused_buttons)
-            self._paused_keys.clear()
-            self._paused_buttons.clear()
-            self._pause_event.clear()
+            if not self._stop_event.is_set():
+                self._pause_event.clear()
 
     def run(self):
-        # Always release held keys/buttons and report the result, even on error.
         try:
             self._play()
         except Exception as exc:
@@ -132,8 +99,7 @@ class Player(threading.Thread):
                 except Exception as exc:
                     if not self.error:
                         self.error = str(exc)
-                stopped = self._stop_event.is_set()
-            self.on_done(self, stopped, self.completed and not self.error, self.error)
+            self.on_done(self, self.completed and not self.error, self.error)
 
     def _play(self):
         if self.start_delay > 0 and not self.wait_until(time.perf_counter() + self.start_delay):
@@ -156,16 +122,11 @@ class Player(threading.Thread):
                             self.inject(event)
                             break
                 self.index = loop * len(events) + index + 1
-            with self._lock:
-                if self._stop_event.is_set():
-                    return
-                self.release_all()
             if loop < self.loops - 1 and not self.wait_until(time.perf_counter() + LOOP_GAP_S):
                 return
         self.completed = True
 
     def wait_until(self, target):
-        """Sleep until target time; pause shifts the target, stop cancels it."""
         while True:
             if self._stop_event.is_set():
                 return False
@@ -183,7 +144,6 @@ class Player(threading.Thread):
             time.sleep(min(remaining, 0.02))
 
     def inject(self, event):
-        """Translate one recorded event into a Win32 SendInput call."""
         if event["type"] == "key":
             vk = int(event.get("vk", 0))
             scan = int(event.get("scan", 0))
@@ -214,7 +174,6 @@ class Player(threading.Thread):
                 self._pressed_buttons.discard(button)
 
     def release_all(self):
-        """Release keys/buttons still held, so no key stays stuck after replay."""
         items = [key_input(vk, scan, ext, "up") for vk, scan, ext in self._pressed_keys]
         items += [button_input(button, "up") for button in self._pressed_buttons]
         self._pressed_keys.clear()
@@ -223,27 +182,17 @@ class Player(threading.Thread):
             send(items)
 
 
-# ---------------------------------------------------------------------------
-# Engine: owns state, hooks, recorder and the control queue.
-# ---------------------------------------------------------------------------
+# --- Engine: state, hooks and control queue --------------------------------
 
 class Engine:
-    """Coordinates recording, replay and the Streamlit UI."""
-
     def __init__(self, root=None):
         self.store = ScenarioStore(root or PROJECT_ROOT)
         self.recorder = Recorder()
-        self.state = "idle"
-        self.message = ""
-        self.last_error = ""
-        self.last_scenario = None
-        self.last_feed = None
-        self.player = None
-        self.revision = 0
-        self.limit_notified = False
-        self.closed = False
-        self.controls = queue.Queue()  # producer-consumer buffer for UI/hotkeys
-        self._lock = threading.RLock()  # critical section for state transitions
+        self.state, self.message, self.last_error = "idle", "", ""
+        self.last_scenario = self.last_feed = self.player = None
+        self.revision, self.limit_notified, self.closed = 0, False, False
+        self.controls = queue.Queue()  # producer-consumer buffer
+        self._lock = threading.RLock()
         self.worker = threading.Thread(target=self.control_loop, daemon=True)
         self.worker.start()
         self.hook = HookThread(self.on_key, self.on_mouse, self.on_hotkey)
@@ -273,7 +222,6 @@ class Engine:
         self.controls.put(action)
 
     def control_loop(self):
-        """Consume commands sent by hotkeys or the UI."""
         while True:
             action = self.controls.get()
             if action is None:
@@ -296,9 +244,8 @@ class Engine:
                 self.message = self.last_error
 
     def _report(self, result):
-        ok, message = result
-        if not ok:
-            self.message = message
+        if not result[0]:
+            self.message = result[1]
 
     def start_recording(self):
         with self._lock:
@@ -425,7 +372,7 @@ class Engine:
                 "scenario": player.scenario, "loops": player.loops,
                 "finished": True, "status": status}
 
-    def play_done(self, player, stopped, completed, error):
+    def play_done(self, player, completed, error):
         with self._lock:
             if self.player is not player:
                 return
@@ -445,8 +392,6 @@ class Engine:
         paused = player is not None and player.paused()
         if state in ("recording", "stopping"):
             count, duration = self.recorder.stats()
-            if state == "stopping":
-                duration = 0.0
             index, total = count, w.RECORD_MAX_EVENTS
         elif state == "playing" and player is not None:
             count = player.total
