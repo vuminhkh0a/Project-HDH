@@ -41,7 +41,8 @@ Follow the link provided by Streamlit in your Terminal.
 ```text
 Project OS/
 ├─ record.py       # hooks, recorder, records storage
-├─ replay.py       # replay thread and engine control
+├─ player.py       # replay thread and SendInput timing
+├─ replay.py       # replay engine and control
 ├─ app.py          # Streamlit interface
 ├─ records/        # recording files, created automatically
 ├─ requirements.txt

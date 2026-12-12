@@ -1,8 +1,9 @@
-"""Win32 Hooks capture and record storage."""
+"""Win32 low-level hooks, recording and JSON scenario storage."""
 
 import ctypes
 import json
 import os
+import re
 import threading
 import time
 from ctypes import wintypes
@@ -19,59 +20,35 @@ HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.L
 HOTKEYS = {0x76: "pause", 0x77: "toggle_record", 0x78: "play", 0x79: "stop"}
 KEY_LABELS = {"pause": "F7", "toggle_record": "F8", "play": "F9", "stop": "F10"}
 
-WH_KEYBOARD_LL = 13
-WH_MOUSE_LL = 14
-WM_QUIT = 0x0012
-PM_NOREMOVE = 0
-
-WM_KEYDOWN = 0x0100
-WM_KEYUP = 0x0101
-WM_SYSKEYDOWN = 0x0104
-WM_SYSKEYUP = 0x0105
-LLKHF_EXTENDED = 0x01
-LLKHF_INJECTED = 0x10
-KEYEVENTF_EXTENDEDKEY = 0x0001
-KEYEVENTF_KEYUP = 0x0002
-KEYEVENTF_SCANCODE = 0x0008
-
+WH_KEYBOARD_LL, WH_MOUSE_LL = 13, 14
+WM_QUIT, PM_NOREMOVE = 0x0012, 0
+WM_KEYDOWN, WM_KEYUP = 0x0100, 0x0101
+WM_SYSKEYDOWN, WM_SYSKEYUP = 0x0104, 0x0105
+LLKHF_EXTENDED, LLKHF_INJECTED, LLMHF_INJECTED = 0x01, 0x10, 0x01
+KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE = 0x0001, 0x0002, 0x0008
 WM_MOUSEMOVE = 0x0200
-WM_LBUTTONDOWN = 0x0201
-WM_LBUTTONUP = 0x0202
-WM_RBUTTONDOWN = 0x0204
-WM_RBUTTONUP = 0x0205
-WM_MBUTTONDOWN = 0x0207
-WM_MBUTTONUP = 0x0208
-WM_MOUSEWHEEL = 0x020A
-WM_XBUTTONDOWN = 0x020B
-WM_XBUTTONUP = 0x020C
-LLMHF_INJECTED = 0x01
-MOUSEEVENTF_MOVE = 0x0001
-MOUSEEVENTF_LEFTDOWN = 0x0002
-MOUSEEVENTF_LEFTUP = 0x0004
-MOUSEEVENTF_RIGHTDOWN = 0x0008
-MOUSEEVENTF_RIGHTUP = 0x0010
-MOUSEEVENTF_MIDDLEDOWN = 0x0020
-MOUSEEVENTF_MIDDLEUP = 0x0040
-MOUSEEVENTF_XDOWN = 0x0080
-MOUSEEVENTF_XUP = 0x0100
-MOUSEEVENTF_WHEEL = 0x0800
-MOUSEEVENTF_VIRTUALDESK = 0x4000
-MOUSEEVENTF_ABSOLUTE = 0x8000
-INPUT_MOUSE = 0
-INPUT_KEYBOARD = 1
-
-SM_XVIRTUALSCREEN = 76
-SM_YVIRTUALSCREEN = 77
-SM_CXVIRTUALSCREEN = 78
-SM_CYVIRTUALSCREEN = 79
-SM_CXSCREEN = 0
-SM_CYSCREEN = 1
-
-RECORD_MAX_EVENTS = 200000
-RECORD_MAX_MS = 30 * 60 * 1000
+WM_LBUTTONDOWN, WM_LBUTTONUP = 0x0201, 0x0202
+WM_RBUTTONDOWN, WM_RBUTTONUP = 0x0204, 0x0205
+WM_MBUTTONDOWN, WM_MBUTTONUP = 0x0207, 0x0208
+WM_MOUSEWHEEL, WM_XBUTTONDOWN, WM_XBUTTONUP = 0x020A, 0x020B, 0x020C
+MOUSEEVENTF_MOVE, MOUSEEVENTF_WHEEL = 0x0001, 0x0800
+MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_ABSOLUTE = 0x4000, 0x8000
+MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x0002, 0x0004
+MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP = 0x0008, 0x0010
+MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP = 0x0020, 0x0040
+MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP = 0x0080, 0x0100
+INPUT_MOUSE, INPUT_KEYBOARD = 0, 1
+SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN = 76, 77
+SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN = 78, 79
+SM_CXSCREEN, SM_CYSCREEN = 0, 1
+RECORD_MAX_EVENTS, RECORD_MAX_MS = 200000, 30 * 60 * 1000
 DEFAULT_MOUSE_SAMPLE_MS = 10
-MIN_MOUSE_SAMPLE_MS = 1
-MAX_MOUSE_SAMPLE_MS = 1000
+MIN_MOUSE_SAMPLE_MS, MAX_MOUSE_SAMPLE_MS = 1, 1000
+
+BUTTON_DOWN = {"left": MOUSEEVENTF_LEFTDOWN, "right": MOUSEEVENTF_RIGHTDOWN,
+               "middle": MOUSEEVENTF_MIDDLEDOWN, "x1": MOUSEEVENTF_XDOWN, "x2": MOUSEEVENTF_XDOWN}
+BUTTON_UP = {"left": MOUSEEVENTF_LEFTUP, "right": MOUSEEVENTF_RIGHTUP,
+             "middle": MOUSEEVENTF_MIDDLEUP, "x1": MOUSEEVENTF_XUP, "x2": MOUSEEVENTF_XUP}
 
 
 class POINT(ctypes.Structure):
@@ -79,15 +56,13 @@ class POINT(ctypes.Structure):
 
 
 class MOUSEINPUT(ctypes.Structure):
-    _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG),
-                ("mouseData", wintypes.DWORD), ("dwFlags", wintypes.DWORD),
-                ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
+    _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+                ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
 
 
 class KEYBDINPUT(ctypes.Structure):
-    _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD),
-                ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
-                ("dwExtraInfo", ULONG_PTR)]
+    _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
 
 
 class _INPUTUNION(ctypes.Union):
@@ -100,52 +75,41 @@ class INPUT(ctypes.Structure):
 
 
 class KBDLLHOOKSTRUCT(ctypes.Structure):
-    _fields_ = [("vkCode", wintypes.DWORD), ("scanCode", wintypes.DWORD),
-                ("flags", wintypes.DWORD), ("time", wintypes.DWORD),
-                ("dwExtraInfo", ULONG_PTR)]
+    _fields_ = [("vkCode", wintypes.DWORD), ("scanCode", wintypes.DWORD), ("flags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
 
 
 class MSLLHOOKSTRUCT(ctypes.Structure):
-    _fields_ = [("pt", POINT), ("mouseData", wintypes.DWORD),
-                ("flags", wintypes.DWORD), ("time", wintypes.DWORD),
-                ("dwExtraInfo", ULONG_PTR)]
+    _fields_ = [("pt", POINT), ("mouseData", wintypes.DWORD), ("flags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
 
 
-user32.SetWindowsHookExW.argtypes = (ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD)
-user32.SetWindowsHookExW.restype = wintypes.HHOOK
-user32.CallNextHookEx.argtypes = (wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
-user32.CallNextHookEx.restype = LRESULT
-user32.UnhookWindowsHookEx.argtypes = (wintypes.HHOOK,)
-user32.UnhookWindowsHookEx.restype = wintypes.BOOL
-user32.GetMessageW.argtypes = (ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT)
-user32.GetMessageW.restype = ctypes.c_int
-user32.PeekMessageW.argtypes = (ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT,
-                                wintypes.UINT, wintypes.UINT)
-user32.PeekMessageW.restype = wintypes.BOOL
-user32.PostThreadMessageW.argtypes = (wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
-user32.PostThreadMessageW.restype = wintypes.BOOL
-user32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
-user32.SendInput.restype = wintypes.UINT
-user32.GetSystemMetrics.argtypes = (ctypes.c_int,)
-user32.GetSystemMetrics.restype = ctypes.c_int
-user32.GetKeyNameTextW.argtypes = (wintypes.LONG, wintypes.LPWSTR, ctypes.c_int)
-user32.GetKeyNameTextW.restype = ctypes.c_int
-user32.MapVirtualKeyW.argtypes = (wintypes.UINT, wintypes.UINT)
-user32.MapVirtualKeyW.restype = wintypes.UINT
+_PROTOTYPES = {
+    "SetWindowsHookExW": ((ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD), wintypes.HHOOK),
+    "CallNextHookEx": ((wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM), LRESULT),
+    "UnhookWindowsHookEx": ((wintypes.HHOOK,), wintypes.BOOL),
+    "GetMessageW": ((ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT), ctypes.c_int),
+    "PeekMessageW": ((ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT,
+                      wintypes.UINT, wintypes.UINT), wintypes.BOOL),
+    "PostThreadMessageW": ((wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM), wintypes.BOOL),
+    "SendInput": ((wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int), wintypes.UINT),
+    "GetSystemMetrics": ((ctypes.c_int,), ctypes.c_int),
+    "GetKeyNameTextW": ((wintypes.LONG, wintypes.LPWSTR, ctypes.c_int), ctypes.c_int),
+    "MapVirtualKeyW": ((wintypes.UINT, wintypes.UINT), wintypes.UINT),
+    "SetProcessDpiAwarenessContext": ((ctypes.c_void_p,), wintypes.BOOL),
+}
+for _name, (_args, _result) in _PROTOTYPES.items():
+    _fn = getattr(user32, _name)
+    _fn.argtypes, _fn.restype = _args, _result
 kernel32.GetCurrentThreadId.restype = wintypes.DWORD
-
-user32.SetProcessDpiAwarenessContext.argtypes = (ctypes.c_void_p,)
-user32.SetProcessDpiAwarenessContext.restype = wintypes.BOOL
 user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 
 
 def screen_geometry():
-    geom = {
-        "x": user32.GetSystemMetrics(SM_XVIRTUALSCREEN),
-        "y": user32.GetSystemMetrics(SM_YVIRTUALSCREEN),
-        "width": user32.GetSystemMetrics(SM_CXVIRTUALSCREEN),
-        "height": user32.GetSystemMetrics(SM_CYVIRTUALSCREEN),
-    }
+    geom = {"x": user32.GetSystemMetrics(SM_XVIRTUALSCREEN),
+            "y": user32.GetSystemMetrics(SM_YVIRTUALSCREEN),
+            "width": user32.GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            "height": user32.GetSystemMetrics(SM_CYVIRTUALSCREEN)}
     if geom["width"] <= 0:
         geom = {"x": 0, "y": 0,
                 "width": user32.GetSystemMetrics(SM_CXSCREEN),
@@ -158,7 +122,7 @@ def key_name(vk, scan=0, extended=False):
         scan = user32.MapVirtualKeyW(vk, 0) & 255
     lparam = (int(scan) & 255) << 16
     if extended:
-        lparam = lparam | (1 << 24)
+        lparam |= 1 << 24
     buf = ctypes.create_unicode_buffer(128)
     if user32.GetKeyNameTextW(lparam, buf, 128):
         return buf.value
@@ -199,9 +163,14 @@ def mouse_input(dx, dy, data, flags):
 
 def send_inputs(items):
     if not items:
-        return
+        return 0
     array = (INPUT * len(items))(*items)
-    user32.SendInput(len(items), array, ctypes.sizeof(INPUT))
+    return user32.SendInput(len(items), array, ctypes.sizeof(INPUT))
+
+
+_CLICKS = {WM_LBUTTONDOWN: ("down", "left"), WM_LBUTTONUP: ("up", "left"),
+           WM_RBUTTONDOWN: ("down", "right"), WM_RBUTTONUP: ("up", "right"),
+           WM_MBUTTONDOWN: ("down", "middle"), WM_MBUTTONUP: ("up", "middle")}
 
 
 class HookThread(threading.Thread):
@@ -220,34 +189,39 @@ class HookThread(threading.Thread):
         self.hotkey_down = set()
 
     def run(self):
-        self.keyboard_cb = HOOKPROC(self.keyboard_proc)
-        self.mouse_cb = HOOKPROC(self.mouse_proc)
-        self.keyboard_hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self.keyboard_cb, None, 0)
-        self.mouse_hook = user32.SetWindowsHookExW(WH_MOUSE_LL, self.mouse_cb, None, 0)
-        if not self.keyboard_hook or not self.mouse_hook:
-            self.error = "SetWindowsHookEx failed"
+        try:
+            self.keyboard_cb = HOOKPROC(self.keyboard_proc)
+            self.mouse_cb = HOOKPROC(self.mouse_proc)
+            self.keyboard_hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self.keyboard_cb, None, 0)
+            self.mouse_hook = user32.SetWindowsHookExW(WH_MOUSE_LL, self.mouse_cb, None, 0)
+            if not (self.keyboard_hook and self.mouse_hook):
+                self.error = "SetWindowsHookEx failed"
+                return
+            self.thread_id = kernel32.GetCurrentThreadId()
+            msg = wintypes.MSG()
+            user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, PM_NOREMOVE)
             self.ready.set()
-            return
-        self.thread_id = kernel32.GetCurrentThreadId()
-        msg = wintypes.MSG()
-        user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, PM_NOREMOVE)
-        self.ready.set()
-        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-            pass
-        user32.UnhookWindowsHookEx(self.keyboard_hook)
-        user32.UnhookWindowsHookEx(self.mouse_hook)
+            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                pass
+        except Exception as exc:
+            self.error = str(exc)
+        finally:
+            if self.keyboard_hook:
+                user32.UnhookWindowsHookEx(self.keyboard_hook)
+            if self.mouse_hook:
+                user32.UnhookWindowsHookEx(self.mouse_hook)
+            self.ready.set()
 
     def stop(self):
         if self.thread_id:
             user32.PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0)
-        self.ready.wait(0.2)
         if self.is_alive():
             self.join(timeout=2)
 
     def keyboard_proc(self, ncode, wparam, lparam):
         if ncode >= 0:
             info = ctypes.cast(lparam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
-            if not (info.flags & LLKHF_INJECTED):
+            if not info.flags & LLKHF_INJECTED:
                 down = wparam in (WM_KEYDOWN, WM_SYSKEYDOWN)
                 action = HOTKEYS.get(info.vkCode)
                 if action:
@@ -265,30 +239,20 @@ class HookThread(threading.Thread):
     def mouse_proc(self, ncode, wparam, lparam):
         if ncode >= 0:
             info = ctypes.cast(lparam, ctypes.POINTER(MSLLHOOKSTRUCT)).contents
-            if not (info.flags & LLMHF_INJECTED):
-                x = info.pt.x
-                y = info.pt.y
+            if not info.flags & LLMHF_INJECTED:
+                x, y = info.pt.x, info.pt.y
                 if wparam == WM_MOUSEMOVE:
                     self.on_mouse("move", x, y)
-                elif wparam == WM_LBUTTONDOWN:
-                    self.on_mouse("down", x, y, "left")
-                elif wparam == WM_LBUTTONUP:
-                    self.on_mouse("up", x, y, "left")
-                elif wparam == WM_RBUTTONDOWN:
-                    self.on_mouse("down", x, y, "right")
-                elif wparam == WM_RBUTTONUP:
-                    self.on_mouse("up", x, y, "right")
-                elif wparam == WM_MBUTTONDOWN:
-                    self.on_mouse("down", x, y, "middle")
-                elif wparam == WM_MBUTTONUP:
-                    self.on_mouse("up", x, y, "middle")
-                elif wparam == WM_XBUTTONDOWN:
-                    self.on_mouse("down", x, y, "x" + str((info.mouseData >> 16) & 65535))
-                elif wparam == WM_XBUTTONUP:
-                    self.on_mouse("up", x, y, "x" + str((info.mouseData >> 16) & 65535))
                 elif wparam == WM_MOUSEWHEEL:
-                    delta = ctypes.c_short((info.mouseData >> 16) & 65535).value
+                    delta = ctypes.c_short((info.mouseData >> 16) & 0xFFFF).value
                     self.on_mouse("wheel", x, y, None, delta)
+                elif wparam in (WM_XBUTTONDOWN, WM_XBUTTONUP):
+                    button = "x" + str((info.mouseData >> 16) & 0xFFFF)
+                    self.on_mouse("down" if wparam == WM_XBUTTONDOWN else "up", x, y, button)
+                else:
+                    action, button = _CLICKS.get(wparam, (None, None))
+                    if action:
+                        self.on_mouse(action, x, y, button)
         return user32.CallNextHookEx(None, ncode, wparam, lparam)
 
 
@@ -304,48 +268,51 @@ class Recorder:
 
     def set_mouse_sample_interval_ms(self, value):
         value = max(MIN_MOUSE_SAMPLE_MS, min(MAX_MOUSE_SAMPLE_MS, int(value)))
-        self.lock.acquire()
-        self.mouse_sample_ms = value
-        self.lock.release()
+        with self.lock:
+            self.mouse_sample_ms = value
         return value
 
+    def sample_interval_ms(self):
+        with self.lock:
+            return self.mouse_sample_ms
+
+    def stats(self):
+        with self.lock:
+            elapsed = (time.perf_counter() - self.t0) * 1000 if self.active else 0.0
+            return len(self.events), elapsed
+
     def start(self):
-        self.lock.acquire()
-        self.events = []
-        self.active = True
-        self.limit_reached = False
-        self.t0 = time.perf_counter()
-        self.last_move = 0.0
-        self.lock.release()
+        with self.lock:
+            self.events = []
+            self.active = True
+            self.limit_reached = False
+            self.t0 = time.perf_counter()
+            self.last_move = 0.0
 
     def append(self, event):
         now = time.perf_counter()
-        self.lock.acquire()
-        if not self.active:
-            self.lock.release()
-            return
-        elapsed = (now - self.t0) * 1000
-        event["t"] = round(elapsed, 2)
-        if self.events:
-            event["delay"] = round(elapsed - self.events[-1]["t"], 2)
-        else:
-            event["delay"] = 0.0
-        self.events.append(event)
-        if len(self.events) >= RECORD_MAX_EVENTS or elapsed >= RECORD_MAX_MS:
-            self.active = False
-            self.limit_reached = True
-        self.lock.release()
+        with self.lock:
+            if not self.active:
+                return
+            elapsed = (now - self.t0) * 1000
+            event["t"] = round(elapsed, 2)
+            event["delay"] = round(elapsed - self.events[-1]["t"], 2) if self.events else 0.0
+            self.events.append(event)
+            if len(self.events) >= RECORD_MAX_EVENTS or elapsed >= RECORD_MAX_MS:
+                self.active = False
+                self.limit_reached = True
 
     def add_key(self, vk, scan, extended, down):
         self.append({"type": "key", "action": "down" if down else "up",
                      "vk": int(vk), "scan": int(scan), "extended": bool(extended)})
 
     def add_mouse(self, action, x, y, button=None, delta=0):
-        now = time.perf_counter()
         if action == "move":
-            if now - self.last_move < self.mouse_sample_ms / 1000:
-                return
-            self.last_move = now
+            now = time.perf_counter()
+            with self.lock:
+                if now - self.last_move < self.mouse_sample_ms / 1000:
+                    return
+                self.last_move = now
         event = {"type": "mouse", "action": action, "x": int(x), "y": int(y)}
         if button:
             event["button"] = button
@@ -354,10 +321,9 @@ class Recorder:
         self.append(event)
 
     def stop(self, name, screen):
-        self.lock.acquire()
-        self.active = False
-        raw = list(self.events)
-        self.lock.release()
+        with self.lock:
+            self.active = False
+            raw = list(self.events)
         events = []
         previous = 0.0
         base = raw[0]["t"] if raw else 0.0
@@ -373,41 +339,59 @@ class Recorder:
                 "duration_ms": previous, "screen": screen, "events": events}
 
 
-
 class ScenarioStore:
     def __init__(self, root):
         self.dir = Path(root).resolve() / "records"
         self.dir.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.Lock()
 
     def save(self, scenario):
-        self.dir.mkdir(parents=True, exist_ok=True)
-        highest = 0
-        for path in self.dir.glob("file_*.json"):
-            number = path.stem.split("_")
-            if len(number) == 2 and number[1].isdigit():
-                highest = max(highest, int(number[1]))
-        chosen = "file_" + str(highest + 1)
-        scenario["name"] = chosen
-        path = self.dir / (chosen + ".json")
-        fh = open(path, "w", encoding="utf-8")
-        fh.write(json.dumps(scenario, ensure_ascii=False, separators=(",", ":")))
-        fh.close()
-        return path
+        with self.lock:
+            highest = 0
+            for path in self.dir.glob("file_*.json"):
+                match = re.fullmatch(r"file_(\d+)", path.stem)
+                if match:
+                    highest = max(highest, int(match.group(1)))
+            name = "file_" + str(highest + 1)
+            path = self.dir / (name + ".json")
+            data = dict(scenario)
+            data["name"] = name
+            tmp = path.with_suffix(".json.tmp")
+            try:
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    fh.write(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp, path)
+            except Exception:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+                raise
+            return path
 
     def load(self, name):
-        fh = open(self.dir / (name + ".json"), "r", encoding="utf-8")
-        text = fh.read()
-        fh.close()
-        return json.loads(text)
+        with open(self.dir / (name + ".json"), "r", encoding="utf-8") as fh:
+            return json.load(fh)
 
     def list(self):
+        items = []
+        for path in self.dir.glob("*.json"):
+            try:
+                items.append((path.stat().st_mtime, path))
+            except OSError:
+                continue
+        items.sort(key=lambda item: item[0], reverse=True)
         rows = []
-        files = sorted(self.dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
-        for path in files:
-            fh = open(path, "r", encoding="utf-8")
-            raw = json.loads(fh.read())
-            fh.close()
-            rows.append({"name": path.stem, "events": len(raw.get("events", [])),
-                         "duration_ms": float(raw.get("duration_ms", 0)),
-                         "mtime": path.stat().st_mtime})
+        for mtime, path in items:
+            try:
+                with open(path, "r", encoding="utf-8") as fh:
+                    raw = json.load(fh)
+                rows.append({"name": path.stem,
+                             "events": len(raw.get("events", [])),
+                             "duration_ms": float(raw.get("duration_ms", 0)),
+                             "mtime": mtime})
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                continue
         return rows

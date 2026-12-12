@@ -232,7 +232,7 @@ action_delay = controls[2].number_input("Delay between 2 actions",
 if tab_replay.button("Play (" + KEY_LABELS["play"] + ")", type="primary",
                      key="play_scenario", width="stretch",
                      disabled=scenario is None or status["state"] != "idle"):
-    ok, message = engine.play(scenario, start_delay=0, loops=loops,
+    ok, message = engine.play(scenario, start_delay=1.5, loops=loops,
                               speed=speed, action_delay=action_delay)
     flash("success" if ok else "error", message)
     st.rerun()
