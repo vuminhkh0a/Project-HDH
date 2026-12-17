@@ -1,5 +1,3 @@
-"""Project OS - Streamlit interface."""
-
 import streamlit as st
 
 from record import KEY_LABELS, key_name

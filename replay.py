@@ -1,9 +1,3 @@
-"""Replay engine: Win32 input player, control queue and engine state.
-
-OS concepts: threads (ch3-4), mutex and condition variable (ch6),
-producer-consumer queue (ch7), Win32 SendInput I/O (ch12/ch21).
-"""
-
 import atexit
 import queue
 import threading
@@ -46,8 +40,6 @@ def button_input(button, action, dx=0, dy=0, extra=0):
     return w.mouse_input(dx, dy, XBUTTON_DATA.get(button, 0), extra | flags)
 
 
-# --- Player: replay thread (only this thread sends input) ------------------
-
 class Player(threading.Thread):
     def __init__(self, scenario, start_delay, on_done, loops=1, speed=1.0,
                  action_delay=0.0):
@@ -60,10 +52,8 @@ class Player(threading.Thread):
         self.on_done = on_done
         self.index, self.total = 0, len(scenario.get("events", [])) * self.loops
         self.completed, self.error = False, ""
-        # Condition guards pause/stop flags, progress and waits (no polling).
         self._cond = threading.Condition()
         self._paused, self._stopped = False, False
-        # Touched only by this thread, so no lock is needed.
         self._pressed_keys, self._pressed_buttons = set(), set()
         self.target_geom = screen_geometry()
         self.source_geom = scenario.get("screen") or self.target_geom
@@ -180,18 +170,16 @@ class Player(threading.Thread):
             send(items)
 
 
-# --- Engine: state, hooks and control queue --------------------------------
-
 class Engine:
     def __init__(self, root=None):
         self.store = ScenarioStore(root or PROJECT_ROOT)
         self.recorder = Recorder()
-        self._lock = threading.Lock()  # guards all Engine shared state
+        self._lock = threading.Lock()
         self.state, self.message, self.last_error = "idle", "", ""
         self.last_scenario = self.last_feed = self.player = None
         self.revision, self.limit_notified, self.closed = 0, False, False
         self.hook_ok = False
-        self.controls = queue.Queue()  # unbounded producer-consumer buffer
+        self.controls = queue.Queue()
         self.worker = threading.Thread(target=self.control_loop,
                                        name="control", daemon=True)
         self.hook = HookThread(self.on_key, self.on_mouse, self.on_hotkey)
@@ -315,7 +303,7 @@ class Engine:
             self.last_error = ""
             self.message = "Replaying."
         try:
-            player.start()  # start outside the lock
+            player.start()
         except Exception as exc:
             with self._lock:
                 if self.player is player:
@@ -360,7 +348,7 @@ class Engine:
             if player is None:
                 return False
             self.message = "Stopping replay."
-        player.stop()  # non-blocking; play_done() finishes the state change
+        player.stop()
         return True
 
     def stop_all(self):

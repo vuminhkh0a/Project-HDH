@@ -35,10 +35,10 @@ If `.venv\Scripts\python.exe` exists, the script uses it; otherwise it uses
 
 ```text
 Project OS/
-├─ record.py       # hooks, recorder, records storage
-├─ replay.py       # replay engine, player thread and control
-├─ app.py          # Streamlit interface
-├─ records/        # recording files, created automatically
+├─ record.py
+├─ replay.py
+├─ app.py
+├─ records/
 ├─ requirements.txt
 ├─ run.bat
 └─ README.md

@@ -1,5 +1,3 @@
-"""Win32 low-level hooks, recording and JSON scenario storage."""
-
 import ctypes
 import json
 import os
