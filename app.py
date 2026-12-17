@@ -1,7 +1,7 @@
 import streamlit as st
 
 from record import KEY_LABELS, key_name
-from replay import get_engine, human_ms
+from replay import get_engine
 
 st.set_page_config(page_title="Project OS", page_icon="🖱️", layout="centered")
 
@@ -77,8 +77,6 @@ def action_lines(feed, limit=None):
 
 
 def render_actions(feed, owner):
-    if feed.get("finished") or feed.get("paused"):
-        owner.caption(feed.get("status", "Replay") + " · " + str(feed["index"]) + " / " + str(feed["total"]))
     full = bool(feed.get("finished") or feed.get("paused"))
     lines = action_lines(feed, None if full else 40)
     box = owner.container(height=320, border=True)
@@ -118,28 +116,26 @@ def live_status():
         st.rerun()
     if previous_paused is not None and previous_paused != s["paused"]:
         st.rerun()
-    if s["paused"]:
-        label = "Paused"
-    else:
-        label = s["state"].title()
-    st.markdown("**" + label + "** · " + str(s["events"]) + " events · " + human_ms(s["duration_ms"]))
-    if s["state"] != "playing" and s["message"]:
-        st.caption(s["message"])
     if s["last_error"]:
         st.error(s["last_error"])
 
 
 title, stop = st.columns([4, 1])
 title.title("Project OS")
-title.caption("Mouse & keyboard recorder · " +
-              KEY_LABELS["toggle_record"] + " record · " +
-              KEY_LABELS["play"] + " replay · " +
-              KEY_LABELS["pause"] + " pause · " +
-              KEY_LABELS["stop"] + " stop")
+title.markdown(
+    "<div style='font-size:1.4rem'>" +
+    KEY_LABELS["toggle_record"] + " record&nbsp;&nbsp;" +
+    KEY_LABELS["play"] + " replay&nbsp;&nbsp;" +
+    KEY_LABELS["pause"] + " pause&nbsp;&nbsp;" +
+    KEY_LABELS["stop"] + " stop</div>",
+    unsafe_allow_html=True,
+)
 stop.write("")
 if stop.button("Stop (" + KEY_LABELS["stop"] + ")", key="emergency_stop", width="stretch"):
+    was_running = engine.status()["state"] != "idle"
     engine.stop_all()
-    flash("success", engine.status()["message"])
+    if was_running:
+        flash("success", engine.status()["message"])
     st.rerun()
 
 live_status()
@@ -226,6 +222,7 @@ action_delay = controls[2].number_input("Delay between 2 actions",
                                         key="replay_action_delay",
                                         on_change=remember_replay_delay,
                                         help="Seconds between actions; 0 keeps recorded timing.")
+engine.set_replay_options(loops, speed, action_delay)
 
 if tab_replay.button("Play (" + KEY_LABELS["play"] + ")", type="primary",
                      key="play_scenario", width="stretch",

@@ -177,6 +177,7 @@ class Engine:
         self._lock = threading.Lock()
         self.state, self.message, self.last_error = "idle", "", ""
         self.last_scenario = self.last_feed = self.player = None
+        self.replay_loops, self.replay_speed, self.replay_delay = 1, 1.0, 0.0
         self.revision, self.limit_notified, self.closed = 0, False, False
         self.hook_ok = False
         self.controls = queue.Queue()
@@ -289,9 +290,16 @@ class Engine:
                                 str(len(scenario["events"])) + " events.")
             return True, self.message
 
+    def set_replay_options(self, loops, speed, action_delay):
+        with self._lock:
+            self.replay_loops = max(1, int(loops))
+            self.replay_speed = min(10.0, max(0.1, float(speed)))
+            self.replay_delay = min(60.0, max(0.0, float(action_delay)))
+
     def play(self, scenario, start_delay=0, loops=1, speed=1.0, action_delay=0.0):
         if not scenario or not scenario.get("events"):
             return False, "Scenario has no events."
+        self.set_replay_options(loops, speed, action_delay)
         player = Player(scenario, start_delay, self.play_done,
                         loops, speed, action_delay)
         with self._lock:
@@ -320,6 +328,7 @@ class Engine:
             if self.state != "idle":
                 return False, "Cannot replay while " + self.state + "."
             scenario = self.last_scenario
+            loops, speed, delay = self.replay_loops, self.replay_speed, self.replay_delay
         if scenario is None:
             rows = self.store.list()
             if rows:
@@ -329,7 +338,7 @@ class Engine:
                     pass
         if scenario is None:
             return False, "Nothing recorded yet."
-        return self.play(scenario, 1.5)
+        return self.play(scenario, 1.5, loops, speed, delay)
 
     def toggle_pause(self):
         with self._lock:
